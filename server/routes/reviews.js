@@ -1,0 +1,20 @@
+import { Router } from 'express';
+import Booking from '../models/Booking.js';
+import Review from '../models/Review.js';
+import Equipment from '../models/Equipment.js';
+import { protect, wrap, fail } from '../middleware/auth.js';
+const r = Router();
+r.post('/', protect, wrap(async (req, res) => {
+  const b = await Booking.findOne({ _id: req.body.booking, renter: req.user._id });
+  if (!b) throw fail(404, 'Booking not found');
+  if (b.status !== 'Completed') throw fail(400, 'You can review after the rental is completed');
+  if (b.reviewed) throw fail(409, 'You already reviewed this rental');
+  const rating = Number(req.body.rating);
+  if (!(rating >= 1 && rating <= 5)) throw fail(400, 'Rating must be 1 to 5');
+  const review = await Review.create({ equipment: b.equipment, booking: b._id, reviewer: req.user._id, rating, comment: req.body.comment });
+  b.reviewed = true; await b.save();
+  const [a] = await Review.aggregate([{ $match: { equipment: b.equipment } }, { $group: { _id: null, avg: { $avg: '$rating' }, n: { $sum: 1 } } }]);
+  await Equipment.findByIdAndUpdate(b.equipment, { ratingAvg: Math.round(a.avg * 10) / 10, ratingCount: a.n });
+  res.status(201).json(review);
+}));
+export default r;
